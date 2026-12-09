@@ -31,7 +31,7 @@ LEGOWO_RECEIVE(10) {                                          // receive a value
 ```
 
 Wi-Fi, MQTT over WebSocket + TLS (certificate verified), automatic reconnect, and OTA are all handled
-by the library. The default server `lmqtt.madewena.com` is built in; there is nothing to configure.
+by the library. The default server `mqtt.legowoiot.my.id` is built in; there is nothing to configure.
 
 ## What the app looks like
 
@@ -131,8 +131,8 @@ server limits each device to 20 messages/second.
 
 ## Firmware update (OTA)
 
-OTA is included and points at the Legowo server (commands via `lmqtt.madewena.com`, downloads via
-`https://ldev.madewena.com`). The first upload is still over USB; after that the sketch can be updated
+OTA is included and points at the Legowo server (commands via `mqtt.legowoiot.my.id`, downloads via
+`https://device.legowoiot.my.id`). The first upload is still over USB; after that the sketch can be updated
 without a cable.
 
 **Installing your own sketch**
@@ -193,8 +193,8 @@ Write the `#define`s **before** `#include <Legowo.h>`:
 | Define | Default |
 |---|---|
 | `LEGOWO_FW_VERSION` | `"0.0.0"` |
-| `LEGOWO_MQTT_HOST` | `"lmqtt.madewena.com"` (WSS port 443, path `/mqtt`) |
-| `LEGOWO_OTA_HOST` | `"ldev.madewena.com"` |
+| `LEGOWO_MQTT_HOST` | `"mqtt.legowoiot.my.id"` (WSS port 443, path `/mqtt`) |
+| `LEGOWO_OTA_HOST` | `"device.legowoiot.my.id"` |
 | `LEGOWO_OTA_PUBKEY` | `""` (empty = no signature verification) |
 | `LEGOWO_TOPIC_PREFIX` | `"legowo"` |
 | `LEGOWO_CA_CERT` | Let's Encrypt / Google Trust Services / Sectigo / SSL.com root CA bundle |
@@ -212,36 +212,32 @@ Write the `#define`s **before** `#include <Legowo.h>`:
 | `Invalid server certificate` | Make sure the clock can sync (internet to NTP) and that `LEGOWO_CA_CERT` is unchanged. |
 | `partition scheme without OTA slot` | Pick a partition scheme with OTA in the *Tools* menu. |
 
-## Driving a WS2812 / NeoPixel LED together with Wi-Fi (ESP32-S3)
+## Random crashes or watchdog resets when Wi-Fi starts
 
-Calling `neopixelWrite()` (the Arduino core WS2812 helper, used by the onboard RGB LED) **from inside a
-`LEGOWO_RECEIVE` handler** can crash the device — random `Guru Meditation` (`LoadProhibited` /
-`IllegalInstruction`) deep inside the Wi-Fi driver, usually right after connect. The RMT peripheral that
-drives the LED clashes with the Wi-Fi driver's interrupt timing when triggered during MQTT message
-handling. It is not a Legowo bug (the `RGB_LED` example uses `analogWrite` PWM, which is safe).
+`Guru Meditation Error` (`LoadProhibited`, often on Core 0 inside the Wi-Fi driver), `TG1WDT_SYS_RST` or
+`RTCWDT_RTC_RST` right at "Connecting to Wi-Fi..." or during an OTA download are almost always a **power
+supply** problem, not a code bug. The Wi-Fi radio draws short current spikes of 350–500 mA; through a
+USB hub, a long/thin cable or a weak port the voltage dips and the chip misbehaves, often without the
+brownout detector printing anything.
 
-If you use a WS2812/NeoPixel, do both of these:
+- Plug the board directly into the computer or use a powered hub, with a short good-quality cable.
+- If it must stay on a weak supply, add a 470–1000 µF capacitor between 5V/3V3 and GND.
+- Tools → *Erase All Flash Before Sketch Upload* once, to rule out corrupted Wi-Fi calibration data.
 
-1. **Update the LED from `loop()` via a flag, not inside the handler.** The handler only stores the value
-   and sets a `dirty` flag; `loop()` refreshes the LED once per iteration.
-2. Prefer the **Adafruit NeoPixel** library (`begin()` once, then `setPixelColor()` + `show()`) over
-   repeated `neopixelWrite()` calls.
+**WS2812 / NeoPixel tip:** update the LED from `loop()` via a flag instead of inside a `LEGOWO_RECEIVE`
+handler, and prefer the Adafruit NeoPixel library (`begin()` once, then `setPixelColor()` + `show()`).
+This keeps handlers short; it is good practice, not a crash fix.
 
 ```cpp
-#include <Adafruit_NeoPixel.h>
-Adafruit_NeoPixel led(1, 48, NEO_GRB + NEO_KHZ800);   // GPIO48 (DevKitC v1.0; use 38 on v1.1)
 volatile bool dirty = true;
-
-void setup() { led.begin(); led.show(); Legowo.begin(SSID, PASS, KEY); }
-void loop()  { Legowo.run(); if (dirty) { dirty = false; led.setPixelColor(0, led.Color(r, g, b)); led.show(); } }
-
+void loop() { Legowo.run(); if (dirty) { dirty = false; led.setPixelColor(0, led.Color(r, g, b)); led.show(); } }
 LEGOWO_RECEIVE(0) { r = constrain(param.asInt(), 0, 255); dirty = true; }   // no LED call here
 ```
 
 ## ESP8266
 
 Experimentally supported for telemetry and control, via MQTT TLS port 8883 to `LEGOWO_MQTT_TLS_HOST`.
-The Legowo server at `madewena.com` currently only exposes MQTT over WebSocket (Cloudflare Tunnel), so
+The Legowo server at `legowoiot.my.id` currently only exposes MQTT over WebSocket (Cloudflare Tunnel), so
 the ESP8266 can only be used once an 8883 listener is enabled on the server. OTA is not yet supported on
 the ESP8266.
 

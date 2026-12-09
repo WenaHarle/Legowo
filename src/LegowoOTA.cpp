@@ -98,13 +98,15 @@ void cleanup() {
 }
 
 void fail(const char* message) {
+  // Report first: the server must learn about the failure even if tearing down the
+  // download connection below misbehaves.
+  Legowo._errorf("OTA: %s", message);
+  report("failed", -1, message);
   if (s_handle) {
     esp_ota_abort(s_handle);
     s_handle = 0;
   }
   cleanup();
-  Legowo._errorf("OTA: %s", message);
-  report("failed", -1, message);
   s_state = IDLE;
 }
 

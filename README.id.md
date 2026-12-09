@@ -30,7 +30,7 @@ LEGOWO_RECEIVE(10) {                                          // terima nilai da
 ```
 
 Koneksi Wi-Fi, MQTT over WebSocket + TLS (sertifikat diverifikasi), reconnect otomatis, dan OTA
-sudah ditangani library. Server default `lmqtt.madewena.com` sudah tertanam; tidak perlu mengatur apa pun.
+sudah ditangani library. Server default `mqtt.legowoiot.my.id` sudah tertanam; tidak perlu mengatur apa pun.
 
 ## Tampilan aplikasi
 
@@ -130,8 +130,8 @@ bukan seberapa banyak data yang disimpan. Server membatasi 20 pesan/detik per pe
 
 ## Update firmware (OTA)
 
-OTA sudah termasuk dan mengarah ke server Legowo (perintah lewat `lmqtt.madewena.com`, unduhan
-lewat `https://ldev.madewena.com`). Upload pertama tetap lewat kabel USB; setelah itu sketch bisa
+OTA sudah termasuk dan mengarah ke server Legowo (perintah lewat `mqtt.legowoiot.my.id`, unduhan
+lewat `https://device.legowoiot.my.id`). Upload pertama tetap lewat kabel USB; setelah itu sketch bisa
 diperbarui tanpa kabel.
 
 **Memasang sketch Anda sendiri**
@@ -192,8 +192,8 @@ Tulis `#define` **sebelum** `#include <Legowo.h>`:
 | Define | Default |
 |---|---|
 | `LEGOWO_FW_VERSION` | `"0.0.0"` |
-| `LEGOWO_MQTT_HOST` | `"lmqtt.madewena.com"` (WSS port 443, path `/mqtt`) |
-| `LEGOWO_OTA_HOST` | `"ldev.madewena.com"` |
+| `LEGOWO_MQTT_HOST` | `"mqtt.legowoiot.my.id"` (WSS port 443, path `/mqtt`) |
+| `LEGOWO_OTA_HOST` | `"device.legowoiot.my.id"` |
 | `LEGOWO_OTA_PUBKEY` | `""` (kosong = tanpa verifikasi tanda tangan) |
 | `LEGOWO_TOPIC_PREFIX` | `"legowo"` |
 | `LEGOWO_CA_CERT` | bundle root CA Let's Encrypt / Google Trust Services / Sectigo / SSL.com |
@@ -211,36 +211,32 @@ Tulis `#define` **sebelum** `#include <Legowo.h>`:
 | `Sertifikat server tidak valid` | Pastikan jam bisa sinkron (internet ke NTP) dan `LEGOWO_CA_CERT` tidak diubah. |
 | `partition scheme tanpa slot OTA` | Pilih partition scheme dengan OTA di menu *Tools*. |
 
-## Mengendalikan LED WS2812 / NeoPixel bersama Wi-Fi (ESP32-S3)
+## Crash acak atau reset watchdog saat Wi-Fi mulai
 
-Memanggil `neopixelWrite()` (helper WS2812 bawaan Arduino, dipakai LED RGB onboard) **dari dalam handler
-`LEGOWO_RECEIVE`** bisa membuat perangkat crash — `Guru Meditation` acak (`LoadProhibited` /
-`IllegalInstruction`) jauh di dalam driver Wi-Fi, biasanya tepat setelah connect. Peripheral RMT yang
-menggerakkan LED bentrok dengan timing interrupt driver Wi-Fi saat dipicu di tengah pemrosesan pesan
-MQTT. Ini bukan bug Legowo (contoh `RGB_LED` memakai `analogWrite` PWM yang aman).
+`Guru Meditation Error` (`LoadProhibited`, sering di Core 0 di dalam driver Wi-Fi), `TG1WDT_SYS_RST`, atau
+`RTCWDT_RTC_RST` tepat saat "Connecting to Wi-Fi..." atau saat unduhan OTA hampir selalu disebabkan
+**suplai daya**, bukan bug kode. Radio Wi-Fi menarik lonjakan arus singkat 350–500 mA; lewat hub USB,
+kabel panjang/tipis, atau port yang lemah, tegangan turun sesaat dan chip jadi tidak stabil, sering tanpa
+pesan dari brownout detector.
 
-Kalau memakai WS2812/NeoPixel, lakukan dua hal ini:
+- Colok board langsung ke komputer atau pakai hub ber-adaptor, dengan kabel pendek yang bagus.
+- Jika harus memakai suplai yang lemah, pasang kapasitor 470–1000 µF antara 5V/3V3 dan GND.
+- Tools → *Erase All Flash Before Sketch Upload* sekali, untuk menyingkirkan data kalibrasi Wi-Fi yang rusak.
 
-1. **Perbarui LED dari `loop()` lewat flag, bukan di dalam handler.** Handler hanya menyimpan nilai dan
-   menyetel flag `dirty`; `loop()` menyegarkan LED sekali tiap iterasi.
-2. Lebih baik pakai library **Adafruit NeoPixel** (`begin()` sekali, lalu `setPixelColor()` + `show()`)
-   daripada memanggil `neopixelWrite()` berkali-kali.
+**Tips WS2812 / NeoPixel:** perbarui LED dari `loop()` lewat flag, bukan di dalam handler
+`LEGOWO_RECEIVE`, dan lebih baik pakai library Adafruit NeoPixel (`begin()` sekali, lalu
+`setPixelColor()` + `show()`). Ini menjaga handler tetap singkat; praktik yang baik, bukan perbaikan crash.
 
 ```cpp
-#include <Adafruit_NeoPixel.h>
-Adafruit_NeoPixel led(1, 48, NEO_GRB + NEO_KHZ800);   // GPIO48 (DevKitC v1.0; pakai 38 untuk v1.1)
 volatile bool dirty = true;
-
-void setup() { led.begin(); led.show(); Legowo.begin(SSID, PASS, KEY); }
-void loop()  { Legowo.run(); if (dirty) { dirty = false; led.setPixelColor(0, led.Color(r, g, b)); led.show(); } }
-
+void loop() { Legowo.run(); if (dirty) { dirty = false; led.setPixelColor(0, led.Color(r, g, b)); led.show(); } }
 LEGOWO_RECEIVE(0) { r = constrain(param.asInt(), 0, 255); dirty = true; }   // tidak memanggil LED di sini
 ```
 
 ## ESP8266
 
 Didukung secara eksperimental untuk telemetri dan kontrol, lewat MQTT TLS port 8883 ke
-`LEGOWO_MQTT_TLS_HOST`. Server Legowo di `madewena.com` saat ini hanya membuka MQTT lewat WebSocket
+`LEGOWO_MQTT_TLS_HOST`. Server Legowo di `legowoiot.my.id` saat ini hanya membuka MQTT lewat WebSocket
 (Cloudflare Tunnel), jadi ESP8266 baru bisa dipakai bila listener 8883 diaktifkan di server.
 OTA belum didukung di ESP8266.
 

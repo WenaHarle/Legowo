@@ -1,10 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
-- Dokumentasi: catatan troubleshooting untuk WS2812/NeoPixel (`neopixelWrite`) + Wi-Fi di ESP32-S3 —
-  jangan panggil `neopixelWrite()` dari dalam handler `LEGOWO_RECEIVE` (bisa crash driver Wi-Fi);
-  update LED dari `loop()` via flag / pakai Adafruit NeoPixel. Tidak ada perubahan kode library.
+- **Default server moved to the dedicated Legowo domain:** MQTT `mqtt.legowoiot.my.id` (WSS 443) and OTA
+  downloads `device.legowoiot.my.id`. The old `*.madewena.com` hosts are shut down, so devices built with
+  an older library must be rebuilt with this version (or define `LEGOWO_MQTT_HOST` / `LEGOWO_OTA_HOST`
+  before `#include <Legowo.h>`). OTA cannot move old devices to the new host; flash once over USB.
+- OTA: a failed download is reported to the server before the download connection is torn down, so the
+  failure reaches the dashboard even if cleanup misbehaves.
+- Docs: the WS2812/NeoPixel troubleshooting note is replaced by a power-supply section. The random Wi-Fi
+  crashes it described turned out to be caused by a weak supply (USB hub), not by `neopixelWrite()`.
 
 ## 1.2.0
 
