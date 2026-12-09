@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- OTA download now runs in its own FreeRTOS task (ESP32). `loop()` and `LEGOWO_RECEIVE` handlers keep
+  running during an update, including the initial HTTPS request that could previously block for up
+  to 15 seconds.
+
 ## 1.3.0
 
 - **Default server moved to the dedicated Legowo domain:** MQTT `mqtt.legowoiot.my.id` (WSS 443) and OTA
