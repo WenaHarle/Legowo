@@ -11,6 +11,8 @@
 #include <WiFiClientSecure.h>
 
 #include "esp_ota_ops.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "mbedtls/base64.h"
 #include "mbedtls/md.h"
 #include "mbedtls/pk.h"
@@ -21,6 +23,7 @@ namespace legowo_ota {
 #if defined(ESP32)
 namespace {
 
+// IDLE -> PENDING (command accepted in loop()) -> DOWNLOADING (OTA task running) -> IDLE/restart.
 enum State { IDLE, PENDING, DOWNLOADING };
 
 struct Request {
@@ -34,7 +37,7 @@ struct Request {
 
 const LegowoSettings* s_settings = nullptr;
 char s_auth[120];  // "Device <id>:<secret>"
-State s_state = IDLE;
+volatile State s_state = IDLE;
 Request s_req;
 
 WiFiClientSecure* s_tls = nullptr;
@@ -48,6 +51,10 @@ int s_lastPct = -1;
 unsigned long s_lastData = 0;
 uint8_t* s_buf = nullptr;
 const size_t BUF_SIZE = 4096;
+// The download runs in its own FreeRTOS task so loop() (and the user's handlers) never stall.
+// TLS handshake + HTTPClient need a generous stack; the 4 KB buffer lives on the heap.
+const uint32_t OTA_TASK_STACK = 12288;
+const UBaseType_t OTA_TASK_PRIORITY = 1;  // same as the Arduino loop task
 
 // Validation after reboot
 bool s_verifyPending = false;
@@ -199,7 +206,6 @@ void startDownload() {
   s_written = 0;
   s_lastPct = -1;
   s_lastData = millis();
-  s_state = DOWNLOADING;
   report("downloading", 0, nullptr);
 }
 
@@ -234,30 +240,40 @@ void finish() {
   ESP.restart();
 }
 
-void download() {
+// Runs in the OTA task: blocking reads are fine here, loop() keeps running.
+void downloadAll() {
   // Core 2.x: WiFiClient*, core 3.x: NetworkClient*.
   auto* stream = s_http->getStreamPtr();
-  unsigned long start = millis();
-  // Process incrementally (max ~30 ms per run() call) so the loop does not stall.
-  while (s_written < s_req.size && millis() - start < 30) {
+  while (s_written < s_req.size) {
     size_t avail = stream->available();
-    if (!avail) break;
+    if (!avail) {
+      if (!stream->connected()) return fail("Connection dropped during download.");
+      if (millis() - s_lastData > 20000) return fail("Download stalled (timeout).");
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
     size_t want = min(min(avail, BUF_SIZE), (size_t)(s_req.size - s_written));
     int n = stream->readBytes(s_buf, want);
-    if (n <= 0) break;
+    if (n <= 0) continue;  // the stall timeout above catches a dead stream
     if (esp_ota_write(s_handle, s_buf, n) != ESP_OK) return fail("Failed to write to flash.");
     mbedtls_md_update(&s_md, s_buf, n);
     s_written += n;
     s_lastData = millis();
+    int pct = (int)((uint64_t)s_written * 100 / s_req.size);
+    if (pct / 10 != s_lastPct / 10) {
+      s_lastPct = pct;
+      report("downloading", pct, nullptr);
+    }
+    vTaskDelay(1);  // let the idle task (task watchdog) and loop() run
   }
-  int pct = (int)((uint64_t)s_written * 100 / s_req.size);
-  if (pct / 10 != s_lastPct / 10) {
-    s_lastPct = pct;
-    report("downloading", pct, nullptr);
-  }
-  if (s_written >= s_req.size) return finish();
-  if (!stream->connected() && !stream->available()) return fail("Connection dropped during download.");
-  if (millis() - s_lastData > 20000) return fail("Download stalled (timeout).");
+  finish();
+}
+
+void otaTask(void*) {
+  startDownload();
+  // startDownload() calls fail() (state -> IDLE) on any error.
+  if (s_state == DOWNLOADING && s_handle) downloadAll();
+  vTaskDelete(nullptr);
 }
 
 }  // namespace
@@ -338,8 +354,13 @@ void request(const char* json, size_t len) {
 
 void loop() {
   if (s_verifyPending && millis() - s_bootAt > VERIFY_TIMEOUT_MS) rollback("did not connect to the server within 5 minutes");
-  if (s_state == PENDING) startDownload();
-  else if (s_state == DOWNLOADING) download();
+  if (s_state == PENDING) {
+    // Mark busy before the task exists so a second command is rejected, not started twice.
+    s_state = DOWNLOADING;
+    if (xTaskCreate(otaTask, "legowo_ota", OTA_TASK_STACK, nullptr, OTA_TASK_PRIORITY, nullptr) != pdPASS) {
+      fail("Not enough memory for OTA.");
+    }
+  }
 }
 
 bool busy() { return s_state != IDLE; }
